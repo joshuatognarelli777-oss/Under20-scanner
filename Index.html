@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Under20">
+  <title>Under $20 Scanner</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f172a; color: #e2e8f0; }
+    header { padding: 16px; background: #1e293b; position: sticky; top: 0; z-index: 10; border-bottom: 1px solid #334155; }
+    h1 { margin: 0; font-size: 20px; }
+    .controls { display: flex; gap: 8px; margin-top: 12px; }
+    select, button { flex: 1; padding: 12px; border-radius: 10px; border: none; font-size: 16px; }
+    select { background: #334155; color: white; }
+    button { background: #3b82f6; color: white; font-weight: 600; }
+    button:active { background: #2563eb; }
+    .tabs { display: flex; background: #1e293b; }
+    .tab { flex: 1; padding: 14px; text-align: center; background: transparent; color: #94a3b8; border: none; font-size: 15px; }
+    .tab.active { color: #3b82f6; border-bottom: 2px solid #3b82f6; }
+    .content { padding: 12px; }
+    .card { background: #1e293b; border-radius: 12px; padding: 14px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+    .symbol { font-weight: 700; font-size: 18px; }
+    .price { font-size: 16px; }
+    .change { font-weight: 600; }
+    .up { color: #22c55e; }
+    .down { color: #ef4444; }
+    .meta { font-size: 13px; color: #94a3b8; }
+    .empty { text-align: center; padding: 40px; color: #64748b; }
+    .status { font-size: 13px; color: #94a3b8; margin-top: 8px; text-align: center; }
+    .watch-btn { margin-top: 6px; padding: 6px 10px; background: #22c55e; border: none; border-radius: 6px; color: white; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>📈 Under $20 Scanner</h1>
+    <div class="controls">
+      <select id="mode">
+        <option value="momentum">Momentum Gainers</option>
+        <option value="volume">High Volume</option>
+      </select>
+      <button id="refresh">Refresh</button>
+    </div>
+  </header>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="scan">Scanner</button>
+    <button class="tab" data-tab="watch">Watchlist</button>
+  </div>
+
+  <div id="scan" class="content">
+    <div id="results"></div>
+    <div class="status" id="status">Tap Refresh to load stocks under $20</div>
+  </div>
+
+  <div id="watch" class="content" style="display:none;">
+    <div id="watchlist"></div>
+  </div>
+
+  <script>
+    const PROXY = 'https://corsproxy.io/?';
+    let watchlist = JSON.parse(localStorage.getItem('watchlist') || '[]');
+
+    function saveWatch() {
+      localStorage.setItem('watchlist', JSON.stringify(watchlist));
+      renderWatch();
+    }
+
+    function renderWatch() {
+      const el = document.getElementById('watchlist');
+      if (!watchlist.length) {
+        el.innerHTML = '<div class="empty">No stocks in watchlist.<br>Add from Scanner tab.</div>';
+        return;
+      }
+      el.innerHTML = watchlist.map(s => `
+        <div class="card">
+          <div><div class="symbol">${s}</div></div>
+          <button onclick="removeWatch('${s}')" style="background:#ef4444;padding:8px 12px;border-radius:8px;color:white;border:none;">Remove</button>
+        </div>
+      `).join('');
+    }
+
+    function removeWatch(sym) {
+      watchlist = watchlist.filter(s => s !== sym);
+      saveWatch();
+    }
+
+    window.removeWatch = removeWatch;
+    window.addWatch = function(sym) {
+      if (!watchlist.includes(sym)) {
+        watchlist.push(sym);
+        saveWatch();
+        loadScan();
+      }
+    };
+
+    async function fetchQuotes(symbols) {
+      const url = `https://query1.finance.yahoo.com/v7/finance/quote?symbols=${symbols.join(',')}`;
+      const res = await fetch(PROXY + encodeURIComponent(url));
+      if (!res.ok) throw new Error('Network error');
+      const data = await res.json();
+      return data.quoteResponse?.result || [];
+    }
+
+    async function loadScan() {
+      const mode = document.getElementById('mode').value;
+      const status = document.getElementById('status');
+      const results = document.getElementById('results');
+      status.textContent = 'Loading...';
+      results.innerHTML = '';
+
+      const universe = [
+        'SOFI','PLTR','NIO','RIVN','LCID','F','GM','AAL','UAL','DAL',
+        'SNAP','PINS','HOOD','COIN','MARA','RIOT','CLSK','WULF',
+        'AI','BBAI','SOUN','PATH','DKNG','PENN','WYNN','MGM','CZR',
+        'OPEN','RDFN','AFRM','UPST','PYPL','SHOP','ETSY',
+        'ROKU','ZM','DOCU','OKTA','CRWD','NET','DDOG','SNOW','MDB','TEAM',
+        'TSLA','AMD','NVDA','INTC','BA','GE','XOM','CVX','JPM','BAC','WFC',
+        'DIS','NFLX','META','GOOGL','AMZN','MSFT','AAPL','SPY','QQQ'
+      ];
+
+      try {
+        const quotes = await fetchQuotes(universe);
+        let filtered = quotes.filter(q => q.regularMarketPrice && q.regularMarketPrice <= 20 && q.regularMarketPrice > 0);
+
+        if (mode === 'momentum') {
+          filtered = filtered
+            .filter(q => (q.regularMarketChangePercent || 0) > 0.5)
+            .sort((a, b) => (b.regularMarketChangePercent || 0) - (a.regularMarketChangePercent || 0));
+        } else {
+          filtered = filtered
+            .filter(q => (q.regularMarketVolume || 0) > 500000)
+            .sort((a, b) => (b.regularMarketVolume || 0) - (a.regularMarketVolume || 0));
+        }
+
+        filtered = filtered.slice(0, 25);
+
+        if (!filtered.length) {
+          results.innerHTML = '<div class="empty">No matches right now. Try again later.</div>';
+        } else {
+          results.innerHTML = filtered.map(q => {
+            const chg = q.regularMarketChangePercent || 0;
+            const cls = chg >= 0 ? 'up' : 'down';
+            const inWatch = watchlist.includes(q.symbol);
+            const vol = ((q.regularMarketVolume || 0) / 1e6).toFixed(1);
+            return `
+              <div class="card">
+                <div>
+                  <div class="symbol">${q.symbol}</div>
+                  <div class="meta">${(q.shortName || '').slice(0, 28)}</div>
+                </div>
+                <div style="text-align:right">
+                  <div class="price">$${(q.regularMarketPrice || 0).toFixed(2)}</div>
+                  <div class="change ${cls}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</div>
+                  <div class="meta">${vol}M vol</div>
+                  ${!inWatch
+                    ? `<button class="watch-btn" onclick="addWatch('${q.symbol}')">+ Watch</button>`
+                    : '<span class="meta">In watchlist</span>'}
+                </div>
+              </div>
+            `;
+          }).join('');
+        }
+        status.textContent = `Updated ${new Date().toLocaleTimeString()} • ${filtered.length} stocks`;
+      } catch (e) {
+        console.error(e);
+        status.textContent = 'Error loading data. Check connection and try again.';
+        results.innerHTML = '<div class="empty">Could not load quotes.<br>Proxy or Yahoo may be rate-limited. Try again in a minute.</div>';
+      }
+    }
+
+    document.querySelectorAll('.tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        tab.classList.add('active');
+        document.getElementById('scan').style.display = tab.dataset.tab === 'scan' ? 'block' : 'none';
+        document.getElementById('watch').style.display = tab.dataset.tab === 'watch' ? 'block' : 'none';
+        if (tab.dataset.tab === 'watch') renderWatch();
+      });
+    });
+
+    document.getElementById('refresh').addEventListener('click', loadScan);
+    document.getElementById('mode').addEventListener('change', loadScan);
+
+    renderWatch();
+    setTimeout(loadScan, 400);
+  </script>
+</body>
+</html>
